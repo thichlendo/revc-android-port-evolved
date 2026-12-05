@@ -512,8 +512,7 @@ cMusicManager::ServiceFrontEndMode()
 					m_nVolumeLatency = 3;
 					m_nCurrentVolume = 0;
 					m_nMaxVolume = MAX_RADIO_VOLUME;
-					uint32 duckedVol = ModMenu::IsVietnameseTtsSpeaking() ? (m_nCurrentVolume / 3) : m_nCurrentVolume;
-				SampleManager.SetStreamedVolumeAndPan(duckedVol, SURROUND_PAN(63, 30), FALSE);
+					SampleManager.SetStreamedVolumeAndPan(ModMenu::IsVietnameseTtsSpeaking() ? (m_nCurrentVolume / 3) : m_nCurrentVolume, SURROUND_PAN(63, 30), FALSE);
 					if (m_nNextTrack < STREAMED_SOUND_CITY_AMBIENT)
 						m_nLastTrackServiceTime = CTimer::GetTimeInMillisecondsPauseMode();
 					m_bVerifyNextTrackStartedToPlay = TRUE;
@@ -541,8 +540,7 @@ cMusicManager::ServiceFrontEndMode()
 			else {
 				if (m_nCurrentVolume < m_nMaxVolume)
 					m_nCurrentVolume = Min(m_nMaxVolume, m_nCurrentVolume + 6);
-				uint32 duckedVol = ModMenu::IsVietnameseTtsSpeaking() ? (m_nCurrentVolume / 3) : m_nCurrentVolume;
-				SampleManager.SetStreamedVolumeAndPan(duckedVol, SURROUND_PAN(63, 30), FALSE);
+				SampleManager.SetStreamedVolumeAndPan(ModMenu::IsVietnameseTtsSpeaking() ? (m_nCurrentVolume / 3) : m_nCurrentVolume, SURROUND_PAN(63, 30), FALSE);
 			}
 		} 
 	} 
@@ -1041,8 +1039,7 @@ cMusicManager::ServiceTrack(CVehicle *veh, CPed *ped)
 						m_nVolumeLatency = 10;
 						m_nCurrentVolume = 0;
 						m_nMaxVolume = MAX_RADIO_VOLUME;
-						uint32 duckedVol = ModMenu::IsVietnameseTtsSpeaking() ? (m_nCurrentVolume / 3) : m_nCurrentVolume;
-				SampleManager.SetStreamedVolumeAndPan(duckedVol, SURROUND_PAN(63, 30), FALSE);
+						SampleManager.SetStreamedVolumeAndPan(ModMenu::IsVietnameseTtsSpeaking() ? (m_nCurrentVolume / 3) : m_nCurrentVolume, SURROUND_PAN(63, 30), FALSE);
 					} 
 					if (m_nNextTrack < STREAMED_SOUND_CITY_AMBIENT)
 						m_nLastTrackServiceTime = CTimer::GetTimeInMillisecondsPauseMode();
@@ -1060,13 +1057,11 @@ cMusicManager::ServiceTrack(CVehicle *veh, CPed *ped)
 				if (DistToTargetSq < SQR(MAX_RADIO_DIST)) {
 					if (DistToTargetSq < SQR(MIN_RADIO_DIST)) {
 						if (AudioManager.ShouldDuckMissionAudio(0) || AudioManager.ShouldDuckMissionAudio(1))
-							uint32 duckedVol = ModMenu::IsVietnameseTtsSpeaking() ? (m_nCurrentVolume / 3) : m_nCurrentVolume;
-				SampleManager.SetStreamedVolumeAndPan(duckedVol, SURROUND_PAN(63, 30), FALSE);
+							SampleManager.SetStreamedVolumeAndPan(ModMenu::IsVietnameseTtsSpeaking() ? (m_nCurrentVolume / 3) : m_nCurrentVolume, SURROUND_PAN(63, 30), FALSE);
 						else if (gRetuneCounter != 0)
 							SampleManager.SetStreamedVolumeAndPan(0, SURROUND_PAN(63, 30), FALSE);
 						else
-							uint32 duckedVol = ModMenu::IsVietnameseTtsSpeaking() ? (m_nCurrentVolume / 3) : m_nCurrentVolume;
-				SampleManager.SetStreamedVolumeAndPan(duckedVol, SURROUND_PAN(63, 30), FALSE);
+							SampleManager.SetStreamedVolumeAndPan(ModMenu::IsVietnameseTtsSpeaking() ? (m_nCurrentVolume / 3) : m_nCurrentVolume, SURROUND_PAN(63, 30), FALSE);
 					} else {
 						volume = ((MAX_RADIO_DIST - MIN_RADIO_DIST) - (Sqrt(DistToTargetSq) - MIN_RADIO_DIST)) / (MAX_RADIO_DIST - MIN_RADIO_DIST) * m_nCurrentVolume;
 						uint8 pan;
