@@ -29,6 +29,7 @@
 #include "Boat.h"
 #include "WaterLevel.h"
 #include "WeaponInfo.h"
+#include "ModMenu.h"
 #include "World.h"
 #include "SurfaceTable.h"
 #include "Bike.h"
@@ -382,11 +383,13 @@ CWeapon::Fire(CEntity *shooter, CVector *fireSource)
 			}
 	  
 
-			if (m_nAmmoInClip > 0)
-				m_nAmmoInClip--;
+			if (!(ModMenu::g_ModInfiniteAmmo && isPlayer)) {
+				if (m_nAmmoInClip > 0)
+					m_nAmmoInClip--;
 
-			if (m_nAmmoTotal > 0 && (m_nAmmoTotal < 25000 || isPlayer) && (!isPlayer || CStats::GetPercentageProgress() < 100.0f || m_eWeaponType == WEAPONTYPE_DETONATOR))
-				m_nAmmoTotal--;
+				if (m_nAmmoTotal > 0 && (m_nAmmoTotal < 25000 || isPlayer) && (!isPlayer || CStats::GetPercentageProgress() < 100.0f || m_eWeaponType == WEAPONTYPE_DETONATOR))
+					m_nAmmoTotal--;
+			}
 
 			if (m_eWeaponState == WEAPONSTATE_READY && m_eWeaponType == WEAPONTYPE_FLAMETHROWER)
 				DMAudio.PlayOneShot(((CPhysical*)shooter)->m_audioEntityId, SOUND_WEAPON_FLAMETHROWER_FIRE, 0.0f);
@@ -457,11 +460,14 @@ CWeapon::FireFromCar(CVehicle *shooter, bool left, bool right)
 	{
 		DMAudio.PlayOneShot(shooter->m_audioEntityId, SOUND_WEAPON_SHOT_FIRED, 0.0f);
 
-		if ( m_nAmmoInClip > 0 )
-			m_nAmmoInClip--;
+		bool infDriveBy = ModMenu::g_ModInfiniteAmmo && shooter == FindPlayerVehicle();
+		if (!infDriveBy) {
+			if ( m_nAmmoInClip > 0 )
+				m_nAmmoInClip--;
 
-		if ( m_nAmmoTotal < 25000 && m_nAmmoTotal > 0 && (!shooter || shooter->GetStatus() != STATUS_PLAYER || CStats::GetPercentageProgress() < 100.f))
-			m_nAmmoTotal--;
+			if ( m_nAmmoTotal < 25000 && m_nAmmoTotal > 0 && (!shooter || shooter->GetStatus() != STATUS_PLAYER || CStats::GetPercentageProgress() < 100.f))
+				m_nAmmoTotal--;
+		}
 
 		m_eWeaponState = WEAPONSTATE_FIRING;
 

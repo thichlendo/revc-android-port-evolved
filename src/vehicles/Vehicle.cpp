@@ -13,6 +13,7 @@
 #include "Population.h"
 #include "ModelIndices.h"
 #include "World.h"
+#include "ModMenu.h"
 #include "Lights.h"
 #include "PointLights.h"
 #include "Renderer.h"
@@ -1126,6 +1127,8 @@ void
 CVehicle::InflictDamage(CEntity *damagedBy, eWeaponType weaponType, float damage, CVector pos)
 {
 	if (!bCanBeDamaged)
+		return;
+	if (ModMenu::g_ModGodMode && (this == FindPlayerVehicle() || (pDriver && pDriver == FindPlayerPed())))
 		return;
 	if(GetStatus() == STATUS_PLAYER && CStats::GetPercentageProgress() >= 100.0f)
 		damage *= 0.5f;

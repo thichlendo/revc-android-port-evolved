@@ -23,6 +23,7 @@
 #include "Ped.h"
 #include "Physical.h"
 #include "Placeable.h"
+#include "ModMenu.h"
 #include "Plane.h"
 #include "PlayerPed.h"
 #include "Pools.h"
@@ -10228,7 +10229,8 @@ cAudioManager::ProcessMissionAudioSlot(uint8 slot)
 							m_nMissionAudioSampleIndex[slot] == SFX_MISSION_CAMERAR)
 							SampleManager.SetStreamedVolumeAndPan(MISSION_AUDIO_VOLUME, 127, TRUE, slot + 1);
 						else
-							SampleManager.SetStreamedVolumeAndPan(MISSION_AUDIO_VOLUME, 63, TRUE, slot + 1);
+							uint8 ttsDuckVol = ModMenu::IsVietnameseTtsSpeaking() ? 0 : MISSION_AUDIO_VOLUME;
+							SampleManager.SetStreamedVolumeAndPan(ttsDuckVol, 63, TRUE, slot + 1);
 #endif // GTA_PS2
 					} else {
 						distSquared = GetDistanceSquared(m_vecMissionAudioPosition[slot]);
@@ -10250,7 +10252,8 @@ cAudioManager::ProcessMissionAudioSlot(uint8 slot)
 						//SampleManager.SetChannelReverbFlag(nChannel + slot, TRUE);
 #else
 #ifdef FIX_BUGS
-						SampleManager.SetStreamedVolumeAndPan(Vol, pan, TRUE, slot + 1);
+						uint8 ttsVol = ModMenu::IsVietnameseTtsSpeaking() ? 0 : Vol;
+						SampleManager.SetStreamedVolumeAndPan(ttsVol, pan, TRUE, slot + 1);
 #else
 						// unbelievable...
 						SampleManager.SetChannelVolume(slot, Vol);
@@ -10364,7 +10367,8 @@ cAudioManager::ProcessMissionAudioSlot(uint8 slot)
 								SampleManager.SetChannelVolume(nChannel + slot, Vol);
 								SampleManager.SetChannelPan(nChannel + slot, pan);
 #else
-								SampleManager.SetStreamedVolumeAndPan(Vol, pan, TRUE, slot + 1);
+								uint8 ttsVol = ModMenu::IsVietnameseTtsSpeaking() ? 0 : Vol;
+								SampleManager.SetStreamedVolumeAndPan(ttsVol, pan, TRUE, slot + 1);
 #endif
 							}
 						}

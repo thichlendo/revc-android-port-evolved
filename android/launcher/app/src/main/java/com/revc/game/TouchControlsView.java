@@ -7,9 +7,11 @@ import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.PointF;
 import android.graphics.Rect;
 import android.graphics.RectF;
+import android.graphics.Typeface;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -17,6 +19,9 @@ import android.view.DisplayCutout;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowInsets;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * On-screen virtual gamepad, drawn directly over the SDL surface.
@@ -45,6 +50,11 @@ public class TouchControlsView extends View {
     private static native boolean nativeIsControllerConnected();
     private static native void nativeSetRenderScale(int percent);
     private static native int nativeGetRenderScale();
+    private static native void nativeCycleNextWeapon();
+    private static native void nativeSetWeaponWheelActive(boolean active);
+    private static native void nativeSelectWeapon(int weaponType);
+    private static native int[] nativeGetOwnedWeapons();
+    private static native void nativeGetWeaponHudBounds(float[] outBounds);
 
     private static final int STICK_LEFT = 0;
     private static final int STICK_RIGHT = 1;
@@ -205,6 +215,42 @@ public class TouchControlsView extends View {
     private final RectF renderScaleCloseRect = new RectF();
     private final RectF renderScalePlusRect = new RectF();
     private final RectF renderScaleMinusRect = new RectF();
+
+    // GTA V Weapon Wheel state (top-right weapon icon tap vs >200ms hold)
+    private static final class WheelWeapon {
+        final int weaponType;
+        final int clipAmmo;
+        final int totalAmmo;
+        final String nameVi;
+        WheelWeapon(int weaponType, int clipAmmo, int totalAmmo) {
+            this.weaponType = weaponType;
+            this.clipAmmo = clipAmmo;
+            this.totalAmmo = totalAmmo;
+            this.nameVi = getVietnameseWeaponName(weaponType);
+        }
+    }
+
+    private final RectF weaponHudRect = new RectF();
+    private final float[] weaponHudNorm = new float[]{0.84f, 0.05f, 0.96f, 0.22f};
+    private boolean weaponHudVisible = false;
+    private int weaponPointerId = -1;
+    private float weaponTouchStartX, weaponTouchStartY;
+    private boolean weaponWheelOpen = false;
+    private int wheelSelectedIndex = 0;
+    private final List<WheelWeapon> wheelItems = new ArrayList<>();
+    private final Paint wheelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint wheelTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Path weaponIconPath = new Path();
+    private final RectF wheelOval = new RectF();
+    private final Runnable weaponHoldRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (weaponPointerId != -1 && !weaponWheelOpen && !editMode) {
+                openWeaponWheel();
+                invalidate();
+            }
+        }
+    };
 
     private final Handler contextPoller = new Handler(Looper.getMainLooper());
     private final Runnable pollContext = new Runnable() {
@@ -445,7 +491,7 @@ public class TouchControlsView extends View {
         float w = width * 0.2f;
         float h = height * 0.09f;
         placeRect(BTN_CROSS, areaRight - w - width * 0.04f, areaBottom - h - height * 0.05f, areaRight - width * 0.04f, areaBottom - height * 0.05f);
-        b(BTN_CROSS).label = "SALTAR";
+        b(BTN_CROSS).label = "BỎ QUA";
     }
 
     /** Frontend menus are D-Pad + confirm/cancel + Start driven -- no mouse, no sticks. */
@@ -477,21 +523,21 @@ public class TouchControlsView extends View {
         float midX = (areaLeft + areaRight) / 2f;
         placeRect(BTN_START, midX - baseRadius * 0.6f, areaTop + margin, midX + baseRadius * 0.6f, areaTop + margin + baseRadius * 0.5f);
 
-        b(BTN_CROSS).label = "OK";
-        b(BTN_TRIANGLE).label = "ATRAS";
+        b(BTN_CROSS).label = "ĐỒNG Ý";
+        b(BTN_TRIANGLE).label = "QUAY LẠI";
     }
 
     private void layoutOnFoot(float margin, float baseRadius) {
         leftStick.visible = true;
         rightStick.visible = true;
 
-        b(BTN_CROSS).label = "CORRER";
+        b(BTN_CROSS).label = "CHẠY";
         b(BTN_CROSS).icon = icRun;
-        b(BTN_SQUARE).label = "SALTAR";
+        b(BTN_SQUARE).label = "NHẢY";
         b(BTN_SQUARE).icon = icJump;
-        b(BTN_CIRCLE).label = "DISPARAR";
+        b(BTN_CIRCLE).label = "BẮN";
         b(BTN_CIRCLE).icon = icShoot;
-        b(BTN_TRIANGLE).label = "SUBIR";
+        b(BTN_TRIANGLE).label = "LÊN XE";
         b(BTN_TRIANGLE).icon = icEnterVehicle;
 
         // Face buttons, diamond above the right stick.
@@ -515,9 +561,9 @@ public class TouchControlsView extends View {
         placeCircle(BTN_R1, leftStick.center.x + shGap * 0.5f, rowY, shR);
         placeCircle(BTN_R2, leftStick.center.x + shGap * 1.5f, rowY, shR);
 
-        b(BTN_L1).label = "TEL";
+        b(BTN_L1).label = "Đ.THOẠI";
         b(BTN_L1).icon = icPhone;
-        b(BTN_R1).label = "APUNTAR";
+        b(BTN_R1).label = "NGẮM";
         b(BTN_R1).icon = icAim;
 
         // Duck (L3 -- CPad::DuckJustDown() reads LeftShock, the left stick
@@ -525,7 +571,7 @@ public class TouchControlsView extends View {
         // agacharse. Same spot layoutVehicle() already uses for L3/horn:
         // centered above the L1/L2/R1/R2 row.
         placeCircle(BTN_L3, leftStick.center.x, rowY - shR * 2.2f, shR);
-        b(BTN_L3).label = "AGACHAR";
+        b(BTN_L3).label = "CÚI";
 
         // D-Pad Left/Right, flanking L3 -- Long Night edition only. Its NPC
         // dialogue prompts (e.g. talking to the SWAT character) read a
@@ -550,7 +596,7 @@ public class TouchControlsView extends View {
         // CRunningScript::GetPadState) for their own custom prompts --
         // e.g. a yes/no choice -- would be just as stuck.
         placeCircle(BTN_R3, faceCx, faceCy - spread - btnR * 1.9f, shR);
-        b(BTN_R3).label = "MIRAR\nATRÁS";
+        b(BTN_R3).label = "NHÌN\nSAU";
 
         // Select (camera view), top area but clear of the radar (top-left,
         // see RADAR_LEFT/TOP/WIDTH/HEIGHT in Radar.h -- roughly the left 21%
@@ -562,9 +608,13 @@ public class TouchControlsView extends View {
         b(BTN_SELECT).label = "CAM";
         b(BTN_SELECT).icon = icCamera;
 
-        // Start (pause), top-right corner.
-        placeRect(BTN_START, areaRight - margin - baseRadius * 0.7f, areaTop + margin, areaRight - margin, areaTop + margin + baseRadius * 0.35f);
+        // Start (pause), top-right-center (clear of the top-right HUD weapon icon).
+        float startW = baseRadius * 0.68f;
+        float startX = areaLeft + (areaRight - areaLeft) * 0.66f;
+        placeRect(BTN_START, startX - startW / 2f, areaTop + margin, startX + startW / 2f, areaTop + margin + baseRadius * 0.35f);
         b(BTN_START).label = "≡";
+
+        updateWeaponHudRect();
     }
 
     private void layoutVehicle(float margin, float baseRadius) {
@@ -578,9 +628,9 @@ public class TouchControlsView extends View {
         float px = rightStick.center.x - baseRadius * 2.1f;
         placeRect(BTN_CROSS, px - pedalW / 2, areaBottom - margin - pedalH, px + pedalW / 2, areaBottom - margin);
         placeRect(BTN_SQUARE, px - pedalW / 2, areaBottom - margin - pedalH * 2.1f, px + pedalW / 2, areaBottom - margin - pedalH * 1.1f);
-        b(BTN_CROSS).label = "GAS";
+        b(BTN_CROSS).label = "GA";
         b(BTN_CROSS).icon = icAccelerate;
-        b(BTN_SQUARE).label = "FRENO";
+        b(BTN_SQUARE).label = "PHANH";
         b(BTN_SQUARE).icon = icBrake;
 
         float btnR = baseRadius * 0.32f;
@@ -588,18 +638,18 @@ public class TouchControlsView extends View {
         float faceCy = rightStick.center.y - baseRadius * 2.1f;
         placeCircle(BTN_TRIANGLE, faceCx, faceCy - btnR * 1.6f, btnR);
         placeCircle(BTN_CIRCLE, faceCx, faceCy + btnR * 1.6f, btnR);
-        b(BTN_TRIANGLE).label = "SALIR";
+        b(BTN_TRIANGLE).label = "XUỐNG XE";
         b(BTN_TRIANGLE).icon = icExitVehicle;
-        b(BTN_CIRCLE).label = "DISPARAR";
+        b(BTN_CIRCLE).label = "BẮN";
         b(BTN_CIRCLE).icon = icShoot;
 
         float shR = baseRadius * 0.3f;
         float rowY = leftStick.center.y - baseRadius * 1.9f;
         placeCircle(BTN_L1, leftStick.center.x - shR * 1.2f, rowY, shR);
         placeCircle(BTN_R1, leftStick.center.x + shR * 1.2f, rowY, shR);
-        b(BTN_L1).label = "RADIO";
+        b(BTN_L1).label = "ĐÀI";
         b(BTN_L1).icon = icRadio;
-        b(BTN_R1).label = "FRENO\nMANO";
+        b(BTN_R1).label = "PHANH\nTAY";
         b(BTN_R1).icon = icHandbrake;
 
         // Drive-by (L2/R2 -- CPad::GetLookLeft()/GetLookRight(), read
@@ -610,11 +660,11 @@ public class TouchControlsView extends View {
         float shGap = shR * 2.5f;
         placeCircle(BTN_L2, leftStick.center.x - shGap * 1.5f, rowY, shR);
         placeCircle(BTN_R2, leftStick.center.x + shGap * 1.5f, rowY, shR);
-        b(BTN_L2).label = "DISPARAR\nIZQ.";
-        b(BTN_R2).label = "DISPARAR\nDER.";
+        b(BTN_L2).label = "BẮN\nTRÁI";
+        b(BTN_R2).label = "BẮN\nPHẢI";
 
         placeCircle(BTN_L3, leftStick.center.x, rowY - shR * 2.2f, shR);
-        b(BTN_L3).label = "BOCINA";
+        b(BTN_L3).label = "CÒI";
         b(BTN_L3).icon = icHorn;
 
         // Sub-missions (R3 -- also CPad::GetLookBehindForPed()'s button on
@@ -625,7 +675,7 @@ public class TouchControlsView extends View {
         // (needed for 100%). Was only ever placed on foot, never here, so
         // there was no way to start any of them by touch.
         placeCircle(BTN_R3, faceCx, faceCy - btnR * 1.6f - shR * 2.2f, shR);
-        b(BTN_R3).label = "MISIÓN\nEXTRA";
+        b(BTN_R3).label = "NHIỆM VỤ\nPHỤ";
 
         float camR = baseRadius * 0.32f;
         float camCx = Math.max(areaLeft + margin + camR, areaLeft + (areaRight - areaLeft) * 0.24f);
@@ -633,11 +683,35 @@ public class TouchControlsView extends View {
         b(BTN_SELECT).label = "CAM";
         b(BTN_SELECT).icon = icCamera;
 
-        // Start (pause) -- was never placed in this context at all, so there
-        // was simply no way to pause while driving. Same top-right spot as
-        // on foot.
-        placeRect(BTN_START, areaRight - margin - baseRadius * 0.7f, areaTop + margin, areaRight - margin, areaTop + margin + baseRadius * 0.35f);
+        // Start (pause), top-right-center (clear of the top-right HUD weapon icon).
+        float startW = baseRadius * 0.68f;
+        float startX = areaLeft + (areaRight - areaLeft) * 0.66f;
+        placeRect(BTN_START, startX - startW / 2f, areaTop + margin, startX + startW / 2f, areaTop + margin + baseRadius * 0.35f);
         b(BTN_START).label = "≡";
+
+        updateWeaponHudRect();
+    }
+
+    private void updateWeaponHudRect() {
+        if (width <= 0 || height <= 0) return;
+        try {
+            nativeGetWeaponHudBounds(weaponHudNorm);
+        } catch (UnsatisfiedLinkError ignored) {}
+        float pad = Math.min(width, height) * 0.025f;
+        float l = Math.max(areaLeft, weaponHudNorm[0] * width - pad);
+        float t = Math.max(areaTop, weaponHudNorm[1] * height - pad);
+        float r = Math.min(areaRight, weaponHudNorm[2] * width + pad);
+        float bt = Math.min(areaBottom, weaponHudNorm[3] * height + pad);
+        if (r - l < Math.min(width, height) * 0.09f) {
+            l = areaRight - Math.min(width, height) * 0.17f;
+            r = areaRight - Math.min(width, height) * 0.02f;
+        }
+        if (bt - t < Math.min(width, height) * 0.09f) {
+            t = areaTop + Math.min(width, height) * 0.03f;
+            bt = t + Math.min(width, height) * 0.16f;
+        }
+        weaponHudRect.set(l, t, r, bt);
+        weaponHudVisible = (currentContext == CONTEXT_ON_FOOT || currentContext == CONTEXT_VEHICLE);
     }
 
     private void placeCircle(int id, float cx, float cy, float radius) {
@@ -783,6 +857,10 @@ public class TouchControlsView extends View {
 
         drawEditToolbar(canvas);
         drawRenderScalePanel(canvas);
+        drawWeaponHudHint(canvas);
+        if (weaponWheelOpen) {
+            drawWeaponWheel(canvas);
+        }
     }
 
     private void drawRenderScalePanel(Canvas canvas) {
@@ -860,7 +938,7 @@ public class TouchControlsView extends View {
         fillPaint.setAlpha(editMode ? 160 : 90);
         canvas.drawRoundRect(editToggleRect, 10f, 10f, fillPaint);
         canvas.drawRoundRect(editToggleRect, 10f, 10f, strokePaint);
-        drawFittedLabel(canvas, editMode ? "LISTO" : "⚙", editToggleRect.centerX(), editToggleRect.centerY(),
+        drawFittedLabel(canvas, editMode ? "XONG" : "⚙", editToggleRect.centerX(), editToggleRect.centerY(),
                 editToggleRect.width() - 8f, baseLabelSize * 0.8f);
 
         if (!editMode) return;
@@ -878,7 +956,7 @@ public class TouchControlsView extends View {
         fillPaint.setAlpha(110);
         canvas.drawRoundRect(resetRect, 10f, 10f, fillPaint);
         canvas.drawRoundRect(resetRect, 10f, 10f, strokePaint);
-        drawFittedLabel(canvas, "RESET", resetRect.centerX(), resetRect.centerY(), resetRect.width() - 8f, baseLabelSize * 0.8f);
+        drawFittedLabel(canvas, "ĐẶT LẠI", resetRect.centerX(), resetRect.centerY(), resetRect.width() - 8f, baseLabelSize * 0.8f);
     }
 
     /**
@@ -1049,6 +1127,17 @@ public class TouchControlsView extends View {
             return;
         }
 
+        if (!editMode && (currentContext == CONTEXT_ON_FOOT || currentContext == CONTEXT_VEHICLE)
+                && weaponHudVisible && weaponPointerId == -1 && weaponHudRect.contains(x, y)) {
+            weaponPointerId = pointerId;
+            weaponTouchStartX = x;
+            weaponTouchStartY = y;
+            weaponWheelOpen = false;
+            contextPoller.removeCallbacks(weaponHoldRunnable);
+            contextPoller.postDelayed(weaponHoldRunnable, 200);
+            return;
+        }
+
         // Buttons win ties: a stick's "easy to grab" radius is deliberately
         // bigger than its drawn circle and can reach into a nearby button's
         // hitRect, but landing an exact tap inside a button should always
@@ -1088,6 +1177,12 @@ public class TouchControlsView extends View {
     }
 
     private void handleMove(int pointerId, float x, float y) {
+        if (weaponPointerId == pointerId) {
+            if (weaponWheelOpen && !wheelItems.isEmpty()) {
+                updateWeaponWheelSelection(x, y);
+            }
+            return;
+        }
         if (editDragPointerId == pointerId) {
             float dx = x - dragLastX;
             float dy = y - dragLastY;
@@ -1113,6 +1208,23 @@ public class TouchControlsView extends View {
     }
 
     private void handleUp(int pointerId) {
+        if (weaponPointerId == pointerId) {
+            contextPoller.removeCallbacks(weaponHoldRunnable);
+            weaponPointerId = -1;
+            if (weaponWheelOpen) {
+                weaponWheelOpen = false;
+                if (wheelSelectedIndex >= 0 && wheelSelectedIndex < wheelItems.size()) {
+                    try {
+                        nativeSelectWeapon(wheelItems.get(wheelSelectedIndex).weaponType);
+                    } catch (UnsatisfiedLinkError ignored) {}
+                } else {
+                    try { nativeSetWeaponWheelActive(false); } catch (UnsatisfiedLinkError ignored) {}
+                }
+            } else {
+                try { nativeCycleNextWeapon(); } catch (UnsatisfiedLinkError ignored) {}
+            }
+            return;
+        }
         if (editDragPointerId == pointerId) {
             editDragPointerId = -1;
             return;
@@ -1139,8 +1251,19 @@ public class TouchControlsView extends View {
         }
     }
 
+    public void releaseAllInputFromExternal() {
+        releaseAllInput();
+        invalidate();
+    }
+
     /** Called on a context switch so nothing is left "stuck" pressed from the old layout. */
     private void releaseAllInput() {
+        contextPoller.removeCallbacks(weaponHoldRunnable);
+        if (weaponWheelOpen || weaponPointerId != -1) {
+            weaponWheelOpen = false;
+            weaponPointerId = -1;
+            try { nativeSetWeaponWheelActive(false); } catch (UnsatisfiedLinkError ignored) {}
+        }
         if (leftStick.pointerId != -1) {
             leftStick.pointerId = -1;
             leftStick.knob.set(leftStick.center.x, leftStick.center.y);
@@ -1199,5 +1322,276 @@ public class TouchControlsView extends View {
 
         s.knob.set(origin.x + dx, origin.y + dy);
         nativeSetStick(s.id, dx / max, dy / max);
+    }
+
+    // --- GTA V Weapon Wheel & Slow-Motion Helpers ----------------------------
+
+    private void openWeaponWheel() {
+        wheelItems.clear();
+        int curIdx = 0;
+        try {
+            int[] data = nativeGetOwnedWeapons();
+            if (data != null && data.length >= 2) {
+                int count = data[0];
+                curIdx = data[1];
+                for (int i = 0; i < count && (2 + i * 3 + 2) < data.length; i++) {
+                    wheelItems.add(new WheelWeapon(data[2 + i * 3], data[2 + i * 3 + 1], data[2 + i * 3 + 2]));
+                }
+            }
+        } catch (UnsatisfiedLinkError ignored) {}
+
+        if (wheelItems.isEmpty()) {
+            wheelItems.add(new WheelWeapon(0, 0, 0));
+            curIdx = 0;
+        }
+        wheelSelectedIndex = Math.max(0, Math.min(wheelItems.size() - 1, curIdx));
+        weaponWheelOpen = true;
+        try { nativeSetWeaponWheelActive(true); } catch (UnsatisfiedLinkError ignored) {}
+    }
+
+    private void updateWeaponWheelSelection(float x, float y) {
+        int n = wheelItems.size();
+        if (n <= 1) return;
+
+        float cx = width / 2f;
+        float cy = height / 2f;
+        float outerR = Math.min(width, height) * 0.39f;
+
+        float distCenter = (float) Math.hypot(x - cx, y - cy);
+        float dx, dy;
+        if (distCenter <= outerR * 1.35f) {
+            if (distCenter < outerR * 0.14f) return; // deadzone at exact hub center
+            dx = x - cx;
+            dy = y - cy;
+        } else {
+            float dStart = (float) Math.hypot(x - weaponTouchStartX, y - weaponTouchStartY);
+            if (dStart < Math.min(width, height) * 0.045f) return;
+            dx = x - weaponTouchStartX;
+            dy = y - weaponTouchStartY;
+        }
+
+        // Angle clockwise starting from 12 o'clock (-90 deg)
+        double deg = Math.toDegrees(Math.atan2(dy, dx)) + 90.0;
+        if (deg < 0) deg += 360.0;
+        double sweep = 360.0 / n;
+        int idx = (int) Math.floor(((deg + sweep * 0.5) % 360.0) / sweep);
+        wheelSelectedIndex = Math.max(0, Math.min(n - 1, idx));
+    }
+
+    private void drawWeaponHudHint(Canvas canvas) {
+        if (!weaponHudVisible || editMode || (currentContext != CONTEXT_ON_FOOT && currentContext != CONTEXT_VEHICLE))
+            return;
+        wheelPaint.setStyle(Paint.Style.STROKE);
+        wheelPaint.setStrokeWidth(2.5f);
+        wheelPaint.setColor(weaponPointerId != -1 ? 0xCC00E5FF : 0x55FFFFFF);
+        canvas.drawRoundRect(weaponHudRect, 14f, 14f, wheelPaint);
+    }
+
+    private void drawWeaponWheel(Canvas canvas) {
+        int n = wheelItems.size();
+        if (n == 0) return;
+
+        // Dim background
+        canvas.drawColor(0x88080712);
+
+        float cx = width / 2f;
+        float cy = height / 2f;
+        float outerR = Math.min(width, height) * 0.39f;
+        float innerR = outerR * 0.42f;
+        float sweep = 360f / n;
+
+        for (int i = 0; i < n; i++) {
+            boolean selected = (i == wheelSelectedIndex);
+            float rOut = selected ? outerR * 1.07f : outerR;
+            float rIn = innerR;
+            float startDeg = -90f + i * sweep - sweep * 0.5f;
+
+            wheelOval.set(cx - rOut, cy - rOut, cx + rOut, cy + rOut);
+            wheelPaint.setStyle(Paint.Style.FILL);
+            wheelPaint.setColor(selected ? 0xD9FF4D94 : 0xCC18152E);
+
+            if (n == 1) {
+                canvas.drawCircle(cx, cy, rOut, wheelPaint);
+            } else {
+                canvas.drawArc(wheelOval, startDeg + 1.2f, sweep - 2.4f, true, wheelPaint);
+            }
+
+            wheelPaint.setStyle(Paint.Style.STROKE);
+            wheelPaint.setStrokeWidth(selected ? 4.5f : 2f);
+            wheelPaint.setColor(selected ? 0xFF00E5FF : 0x885C5685);
+            if (n == 1) {
+                canvas.drawCircle(cx, cy, rOut, wheelPaint);
+            } else {
+                canvas.drawArc(wheelOval, startDeg + 1.2f, sweep - 2.4f, true, wheelPaint);
+            }
+
+            // Icon + ammo inside wedge
+            double midRad = Math.toRadians(-90.0 + i * sweep);
+            float itemR = (rIn + rOut) * 0.51f;
+            float ix = cx + (float) Math.cos(midRad) * itemR;
+            float iy = cy + (float) Math.sin(midRad) * itemR;
+
+            WheelWeapon item = wheelItems.get(i);
+            float iconScale = (rOut - rIn) * 0.24f;
+            drawWeaponSilhouette(canvas, item.weaponType, ix, iy - iconScale * 0.22f, iconScale,
+                    selected ? Color.WHITE : 0xFFE2E0F5);
+
+            String ammoStr = formatWheelAmmoShort(item);
+            wheelTextPaint.setColor(selected ? 0xFFFFD54F : 0xFFB8B5D1);
+            wheelTextPaint.setTextAlign(Paint.Align.CENTER);
+            wheelTextPaint.setTypeface(Typeface.DEFAULT_BOLD);
+            wheelTextPaint.setTextSize(outerR * 0.095f);
+            canvas.drawText(ammoStr, ix, iy + iconScale * 1.15f, wheelTextPaint);
+        }
+
+        // Center hub
+        wheelPaint.setStyle(Paint.Style.FILL);
+        wheelPaint.setColor(0xEE110E22);
+        canvas.drawCircle(cx, cy, innerR, wheelPaint);
+        wheelPaint.setStyle(Paint.Style.STROKE);
+        wheelPaint.setStrokeWidth(4f);
+        wheelPaint.setColor(0xFF00E5FF);
+        canvas.drawCircle(cx, cy, innerR, wheelPaint);
+
+        WheelWeapon sel = wheelItems.get(Math.max(0, Math.min(n - 1, wheelSelectedIndex)));
+        wheelTextPaint.setTextAlign(Paint.Align.CENTER);
+        wheelTextPaint.setTypeface(Typeface.DEFAULT_BOLD);
+
+        wheelTextPaint.setColor(0xFF00E5FF);
+        wheelTextPaint.setTextSize(innerR * 0.19f);
+        canvas.drawText("VÒNG CHỌN SÚNG (0.25x)", cx, cy - innerR * 0.36f, wheelTextPaint);
+
+        // Selected weapon Vietnamese name (wrapped cleanly if long)
+        wheelTextPaint.setColor(Color.WHITE);
+        float nameSize = innerR * 0.23f;
+        wheelTextPaint.setTextSize(nameSize);
+        float maxNameW = innerR * 1.72f;
+        while (wheelTextPaint.measureText(sel.nameVi) > maxNameW && nameSize > innerR * 0.13f) {
+            nameSize -= 1.5f;
+            wheelTextPaint.setTextSize(nameSize);
+        }
+        canvas.drawText(sel.nameVi, cx, cy + innerR * 0.06f, wheelTextPaint);
+
+        wheelTextPaint.setColor(0xFFFFD54F);
+        wheelTextPaint.setTextSize(innerR * 0.20f);
+        canvas.drawText(formatWheelAmmoLong(sel), cx, cy + innerR * 0.44f, wheelTextPaint);
+    }
+
+    private String formatWheelAmmoShort(WheelWeapon w) {
+        if (w.weaponType <= 11 || w.weaponType == 34 || w.weaponType == 36) return "∞";
+        if (w.weaponType >= 12 && w.weaponType <= 16) return String.valueOf(w.totalAmmo);
+        return w.clipAmmo + "/" + Math.max(0, w.totalAmmo - w.clipAmmo);
+    }
+
+    private String formatWheelAmmoLong(WheelWeapon w) {
+        if (w.weaponType == 0) return "Cận chiến";
+        if (w.weaponType <= 11) return "Vũ khí cận chiến";
+        if (w.weaponType == 34) return "Kích nổ từ xa";
+        if (w.weaponType == 36) return "Phim: " + w.totalAmmo;
+        if (w.weaponType >= 12 && w.weaponType <= 16) return "Số lượng: " + w.totalAmmo;
+        return "Đạn: " + w.clipAmmo + " / " + Math.max(0, w.totalAmmo - w.clipAmmo);
+    }
+
+    private void drawWeaponSilhouette(Canvas canvas, int weaponType, float cx, float cy, float s, int color) {
+        wheelPaint.setStyle(Paint.Style.FILL_AND_STROKE);
+        wheelPaint.setStrokeWidth(2f);
+        wheelPaint.setColor(color);
+        weaponIconPath.reset();
+
+        if (weaponType == 0) {
+            // Fist
+            canvas.drawRoundRect(cx - s * 0.6f, cy - s * 0.45f, cx + s * 0.6f, cy + s * 0.45f, s * 0.25f, s * 0.25f, wheelPaint);
+        } else if (weaponType <= 11) {
+            // Melee blade / bat / chainsaw
+            weaponIconPath.moveTo(cx - s * 0.9f, cy + s * 0.6f);
+            weaponIconPath.lineTo(cx + s * 0.65f, cy - s * 0.75f);
+            weaponIconPath.lineTo(cx + s * 0.9f, cy - s * 0.5f);
+            weaponIconPath.lineTo(cx - s * 0.65f, cy + s * 0.85f);
+            weaponIconPath.close();
+            canvas.drawPath(weaponIconPath, wheelPaint);
+        } else if (weaponType >= 12 && weaponType <= 16) {
+            // Grenade / Molotov
+            canvas.drawCircle(cx, cy + s * 0.15f, s * 0.52f, wheelPaint);
+            canvas.drawRect(cx - s * 0.2f, cy - s * 0.65f, cx + s * 0.2f, cy - s * 0.25f, wheelPaint);
+        } else if (weaponType == 17 || weaponType == 18) {
+            // Handgun
+            weaponIconPath.moveTo(cx - s * 0.7f, cy - s * 0.4f);
+            weaponIconPath.lineTo(cx + s * 0.85f, cy - s * 0.4f);
+            weaponIconPath.lineTo(cx + s * 0.85f, cy);
+            weaponIconPath.lineTo(cx - s * 0.2f, cy);
+            weaponIconPath.lineTo(cx - s * 0.35f, cy + s * 0.65f);
+            weaponIconPath.lineTo(cx - s * 0.75f, cy + s * 0.65f);
+            weaponIconPath.close();
+            canvas.drawPath(weaponIconPath, wheelPaint);
+        } else if (weaponType >= 19 && weaponType <= 21) {
+            // Shotgun
+            canvas.drawRect(cx - s * 1.0f, cy - s * 0.25f, cx + s * 1.05f, cy + s * 0.05f, wheelPaint);
+            canvas.drawRect(cx - s * 1.05f, cy, cx - s * 0.5f, cy + s * 0.4f, wheelPaint);
+        } else if (weaponType >= 22 && weaponType <= 25) {
+            // SMG
+            canvas.drawRect(cx - s * 0.75f, cy - s * 0.35f, cx + s * 0.85f, cy + s * 0.05f, wheelPaint);
+            canvas.drawRect(cx - s * 0.1f, cy, cx + s * 0.2f, cy + s * 0.68f, wheelPaint);
+            canvas.drawRect(cx - s * 0.65f, cy, cx - s * 0.38f, cy + s * 0.48f, wheelPaint);
+        } else if (weaponType == 26 || weaponType == 27) {
+            // Assault rifle
+            canvas.drawRect(cx - s * 1.05f, cy - s * 0.25f, cx + s * 1.1f, cy + s * 0.05f, wheelPaint);
+            canvas.drawRect(cx - s * 0.05f, cy, cx + s * 0.22f, cy + s * 0.6f, wheelPaint);
+            canvas.drawRect(cx - s * 0.55f, cy, cx - s * 0.32f, cy + s * 0.42f, wheelPaint);
+        } else if (weaponType == 28 || weaponType == 29) {
+            // Sniper + scope
+            canvas.drawRect(cx - s * 1.1f, cy - s * 0.15f, cx + s * 1.15f, cy + s * 0.1f, wheelPaint);
+            canvas.drawRect(cx - s * 0.35f, cy - s * 0.45f, cx + s * 0.35f, cy - s * 0.22f, wheelPaint);
+            canvas.drawRect(cx - s * 0.95f, cy + s * 0.05f, cx - s * 0.5f, cy + s * 0.42f, wheelPaint);
+        } else if (weaponType >= 30 && weaponType <= 33) {
+            // Heavy / RPG / Minigun
+            canvas.drawRect(cx - s * 1.1f, cy - s * 0.32f, cx + s * 1.1f, cy + s * 0.2f, wheelPaint);
+            canvas.drawRect(cx - s * 0.3f, cy + s * 0.18f, cx + s * 0.05f, cy + s * 0.65f, wheelPaint);
+        } else {
+            // Camera / Detonator
+            canvas.drawRoundRect(cx - s * 0.7f, cy - s * 0.45f, cx + s * 0.7f, cy + s * 0.45f, s * 0.15f, s * 0.15f, wheelPaint);
+        }
+    }
+
+    private static String getVietnameseWeaponName(int weaponType) {
+        switch (weaponType) {
+            case 0: return "Tay không";
+            case 1: return "Tay đấm sắt";
+            case 2: return "Tua vít";
+            case 3: return "Gậy đánh golf";
+            case 4: return "Dùi cui cảnh sát";
+            case 5: return "Dao găm";
+            case 6: return "Gậy bóng chày";
+            case 7: return "Búa";
+            case 8: return "Dao phay";
+            case 9: return "Mã tấu";
+            case 10: return "Kiếm Katana";
+            case 11: return "Cưa máy";
+            case 12: return "Lựu đạn";
+            case 13: return "Bom điều khiển";
+            case 14: return "Lựu đạn hơi cay";
+            case 15: return "Bom xăng Molotov";
+            case 16: return "Tên lửa";
+            case 17: return "Súng lục Colt .45";
+            case 18: return "Súng lục Python .357";
+            case 19: return "Shotgun";
+            case 20: return "Shotgun Spas-12";
+            case 21: return "Shotgun nòng ngắn";
+            case 22: return "Tiểu liên Tec-9";
+            case 23: return "Tiểu liên Uzi";
+            case 24: return "Ingram giảm thanh";
+            case 25: return "Tiểu liên MP5";
+            case 26: return "Súng trường M4";
+            case 27: return "Súng trường Kruger";
+            case 28: return "Súng bắn tỉa";
+            case 29: return "Bắn tỉa tia Laser";
+            case 30: return "Súng phóng lựu RPG";
+            case 31: return "Súng phun lửa";
+            case 32: return "Súng máy M60";
+            case 33: return "Súng máy 6 nòng Minigun";
+            case 34: return "Bộ kích nổ";
+            case 35: return "Pháo trực thăng";
+            case 36: return "Máy ảnh";
+            default: return "Vũ khí";
+        }
     }
 }

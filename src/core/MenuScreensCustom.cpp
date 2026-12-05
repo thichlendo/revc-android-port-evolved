@@ -30,6 +30,7 @@
 #include "IniFile.h"
 #include "CarCtrl.h"
 #include "Population.h"
+#include "ModMenu.h"
 
 // Menu screens array is at the bottom of the file.
 
@@ -359,7 +360,7 @@ wchar* DetectJoystickDraw(bool* disabled, bool userHovering) {
 	sprintf(gSelectedJoystickName, "%d", CPad::XInputJoy1); // fake, on xinput we only store gamepad ids(thanks MS) so this is a temp variable to be used below
 	if (CPad::XInputJoy1 == -1)
 #endif
-		AsciiToUnicode("Not found", selectedJoystickUnicode);
+		AsciiToUnicode("Không tìm thấy", selectedJoystickUnicode);
 	else
 		AsciiToUnicode(gSelectedJoystickName, selectedJoystickUnicode);
 
@@ -417,10 +418,11 @@ CMenuScreenCustom aScreens[] = {
 #endif
 		MENUACTION_DYNAMICACOUSTIC,	"FET_DAM", {nil, SAVESLOT_NONE, MENUPAGE_SOUND_SETTINGS}, 0, 0, MENUALIGN_LEFT,
 		MENUACTION_RADIO,			"FEA_RSS", {nil, SAVESLOT_NONE, MENUPAGE_SOUND_SETTINGS}, 0, 0, MENUALIGN_LEFT,
+		MENUACTION_CFO_SELECT,		"FEA_TTS", { new CCFOSelect(&ModMenu::g_PrefsVietnameseTts, "Audio", "VietnameseTTS", off_on, 2, false, ModMenu::OnVietnameseTtsSettingChanged) }, 0, 0, MENUALIGN_LEFT,
 #ifdef EXTERNAL_3D_SOUND
-		MENUACTION_RESTOREDEF,		"FET_DEF", {nil, SAVESLOT_NONE, MENUPAGE_SOUND_SETTINGS}, 320, 367, MENUALIGN_CENTER,
+		MENUACTION_RESTOREDEF,		"FET_DEF", {nil, SAVESLOT_NONE, MENUPAGE_SOUND_SETTINGS}, 320, 0, MENUALIGN_CENTER,
 #else
-		MENUACTION_RESTOREDEF,		"FET_DEF", {nil, SAVESLOT_NONE, MENUPAGE_SOUND_SETTINGS}, 320, 327, MENUALIGN_CENTER,
+		MENUACTION_RESTOREDEF,		"FET_DEF", {nil, SAVESLOT_NONE, MENUPAGE_SOUND_SETTINGS}, 320, 0, MENUALIGN_CENTER,
 #endif
 		MENUACTION_GOBACK,			"FEDS_TB", {nil, SAVESLOT_NONE, MENUPAGE_NONE}, 0, 0, MENUALIGN_CENTER,
 	},

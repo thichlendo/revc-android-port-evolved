@@ -51,6 +51,11 @@ if(IS_DIRECTORY "${REVC_GAME_DIR}" AND EXISTS "${REVC_GAME_DIR}/CMakeLists.txt")
 
     # Wire SDL2/OpenAL/mpg123 to the prebuilt per-ABI vendor binaries before
     # the game module's find_package() calls run.
+    if(NOT ANDROID_ABI STREQUAL "armeabi-v7a")
+        message(FATAL_ERROR "Only 32-bit Android (armeabi-v7a) is supported in this build, got: ${ANDROID_ABI}")
+    endif()
+    set(LIBRW_PLATFORM_GL3 ON CACHE BOOL "" FORCE)
+    set(LIBRW_GL3_GFXLIB "SDL2" CACHE STRING "" FORCE)
     list(APPEND CMAKE_MODULE_PATH "${REVC_GAME_DIR}/cmake/android")
     include(AndroidConfig)
 

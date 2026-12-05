@@ -27,6 +27,7 @@
 #include "Fire.h"
 #include "Fluff.h"
 #include "Font.h"
+#include "ModMenu.h"
 #include "Frontend.h"
 #include "frontendoption.h"
 #include "GameLogic.h"
@@ -888,6 +889,8 @@ void CGame::Process(void)
 		PUSH_MEMID(MEMID_SCRIPT);
 		CTheScripts::Process();
 		POP_MEMID();
+
+		ModMenu::Process();
 
 		CCollision::Update();
 		CScriptPaths::Update();

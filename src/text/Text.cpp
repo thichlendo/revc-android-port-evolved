@@ -8,6 +8,66 @@
 #include "Messages.h"
 #include "Text.h"
 #include "Timer.h"
+#include "Font.h"
+#include "VietnameseTextMap.h"
+#include <mutex>
+#include <vector>
+
+static std::once_flag g_VnTextOnce;
+static std::vector<wchar> g_VnWcharPool;
+static std::vector<wchar *> g_VnWcharPtrs;
+
+static int CountUtf8Codepoints(const char *src)
+{
+	const uint8 *s = (const uint8 *)src;
+	int count = 0;
+	while (*s != '\0') {
+		uint8 b0 = s[0];
+		if (b0 < 0x80) s += 1;
+		else if ((b0 & 0xE0) == 0xC0 && (s[1] & 0xC0) == 0x80) s += 2;
+		else if ((b0 & 0xF0) == 0xE0 && (s[1] & 0xC0) == 0x80 && (s[2] & 0xC0) == 0x80) s += 3;
+		else s += 1;
+		count++;
+	}
+	return count + 1;
+}
+
+static void InitVietnameseTextTable()
+{
+	size_t totalWchars = 0;
+	for (int i = 0; i < g_VnTextEntryCount; ++i)
+		totalWchars += (size_t)CountUtf8Codepoints(g_VnTextEntries[i].utf8);
+
+	g_VnWcharPool.resize(totalWchars);
+	g_VnWcharPtrs.resize(g_VnTextEntryCount);
+
+	size_t offset = 0;
+	for (int i = 0; i < g_VnTextEntryCount; ++i) {
+		g_VnWcharPtrs[i] = &g_VnWcharPool[offset];
+		AsciiToUnicode(g_VnTextEntries[i].utf8, g_VnWcharPtrs[i]);
+		offset += (size_t)CountUtf8Codepoints(g_VnTextEntries[i].utf8);
+	}
+}
+
+static wchar *FindVietnameseTranslation(const char *key)
+{
+	if (!key || !key[0]) return nil;
+	std::call_once(g_VnTextOnce, InitVietnameseTextTable);
+
+	int lo = 0;
+	int hi = g_VnTextEntryCount - 1;
+	while (lo <= hi) {
+		int mid = (lo + hi) >> 1;
+		int cmp = strcmp(key, g_VnTextEntries[mid].key);
+		if (cmp == 0)
+			return g_VnWcharPtrs[mid];
+		if (cmp < 0)
+			hi = mid - 1;
+		else
+			lo = mid + 1;
+	}
+	return nil;
+}
 
 wchar WideErrorString[25];
 
@@ -119,6 +179,9 @@ CText::Unload(void)
 wchar*
 CText::Get(const char *key)
 {
+	if (wchar *vn = FindVietnameseTranslation(key))
+		return vn;
+
 	uint8 result = false;
 #if defined (FIX_BUGS) || defined(FIX_BUGS_64)
 	wchar *outstr = keyArray.Search(key, data.chars, &result);
@@ -168,25 +231,29 @@ wchar FrenchUpperCaseTable[128] = {
 wchar
 CText::GetUpperCase(wchar c)
 {
+	if (c >= 'a' && c <= 'z')
+		return c - 32;
+	if ((c >= 0x00E0 && c <= 0x00F6) || (c >= 0x00F8 && c <= 0x00FE))
+		return c - 32;
+	if (c == 0x00FF) return 0x0178;
+	if (c == 0x0103) return 0x0102; // ă -> Ă
+	if (c == 0x0111) return 0x0110; // đ -> Đ
+	if (c == 0x0129) return 0x0128; // ĩ -> Ĩ
+	if (c == 0x0169) return 0x0168; // ũ -> Ũ
+	if (c == 0x01A1) return 0x01A0; // ơ -> Ơ
+	if (c == 0x01B0) return 0x01AF; // ư -> Ư
+	if (c >= 0x1EA1 && c <= 0x1EF9 && (c & 1))
+		return c - 1; // Ạ..Ỹ lowercase odd codepoints -> uppercase even codepoints
+
 	switch (encoding)
 	{
-	case 'e':
-		if (c >= 'a' && c <= 'z')
-			return c - 32;
-		break;
 	case 'f':
-		if (c >= 'a' && c <= 'z')
-			return c - 32;
-
 		if (c >= 128 && c <= 255)
 			return FrenchUpperCaseTable[c-128];
 		break;
 	case 'g':
 	case 'i':
 	case 's':
-		if (c >= 'a' && c <= 'z')
-			return c - 32;
-
 		if (c >= 128 && c <= 255)
 			return UpperCaseTable[c-128];
 		break;

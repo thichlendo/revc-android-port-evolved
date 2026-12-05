@@ -22,6 +22,7 @@
 #include "Automobile.h"
 #include "WaterLevel.h"
 #include "World.h"
+#include "ModMenu.h"
 #include "Bike.h"
 #include "Glass.h"
 #include "SpecialFX.h"
@@ -2662,7 +2663,7 @@ CPed::InflictDamage(CEntity *damagedBy, eWeaponType method, float damage, ePedPi
 		++CWorld::Players[CWorld::PlayerInFocus].m_nHavocLevel;
 
 	if (player == this) {
-		if (!player->m_bCanBeDamaged)
+		if (ModMenu::g_ModGodMode || !player->m_bCanBeDamaged)
 			return false;
 
 		if (damagedBy && damagedBy->IsPed() && ((CPed*)damagedBy)->m_nPedType == PEDTYPE_GANG7)

@@ -47,8 +47,37 @@ void CJavaWrapper::ExitGame() {
     env->CallVoidMethod(this->activity, this->s_ExitGame);
 }
 
+void CJavaWrapper::SpeakVietnamese(const char* utf8Text) {
+    if (!utf8Text || !utf8Text[0] || !s_SpeakVietnamese || !activity) return;
+    JNIEnv* env = GetEnv();
+    if (!env) return;
+    jstring jText = env->NewStringUTF(utf8Text);
+    if (jText) {
+        env->CallVoidMethod(this->activity, this->s_SpeakVietnamese, jText);
+        if (env->ExceptionCheck()) {
+            env->ExceptionDescribe();
+            env->ExceptionClear();
+        }
+        env->DeleteLocalRef(jText);
+    }
+}
+
+void CJavaWrapper::StopVietnameseTts() {
+    if (!s_StopVietnameseTts || !activity) return;
+    JNIEnv* env = GetEnv();
+    if (!env) return;
+    env->CallVoidMethod(this->activity, this->s_StopVietnameseTts);
+    if (env->ExceptionCheck()) {
+        env->ExceptionDescribe();
+        env->ExceptionClear();
+    }
+}
+
 CJavaWrapper::CJavaWrapper(JNIEnv *env, jobject activity) {
     this->activity = env->NewGlobalRef(activity);
+    this->s_ExitGame = nullptr;
+    this->s_SpeakVietnamese = nullptr;
+    this->s_StopVietnameseTts = nullptr;
 
     jclass nvEventClass = env->GetObjectClass(activity);
 
@@ -58,6 +87,14 @@ CJavaWrapper::CJavaWrapper(JNIEnv *env, jobject activity) {
     }
 
     s_ExitGame = env->GetMethodID(nvEventClass, "exitGame", "()V");
+    if (env->ExceptionCheck()) env->ExceptionClear();
+
+    s_SpeakVietnamese = env->GetMethodID(nvEventClass, "speakVietnamese", "(Ljava/lang/String;)V");
+    if (env->ExceptionCheck()) env->ExceptionClear();
+
+    s_StopVietnameseTts = env->GetMethodID(nvEventClass, "stopVietnameseTts", "()V");
+    if (env->ExceptionCheck()) env->ExceptionClear();
+
     env->DeleteLocalRef(nvEventClass);
     env->DeleteLocalRef(activity);
 }

@@ -40,6 +40,7 @@ struct CFontDetails
 	int nFlashTimer;
 	bool8 anonymous_23;
 	uint32 anonymous_25;
+	bool8 bUseVnFont;
 };
 
 struct CFontRenderState
@@ -57,7 +58,7 @@ struct CFontRenderState
 	bool8 bIsShadow;
 	bool8 bFontHalfTexture;
 	bool8 proportional;
-	bool8 anonymous_14;
+	bool8 bUseVnFont;
 	int16 style;
 };
 
@@ -133,8 +134,10 @@ class CFont
 	static bool16 NewLine;
 public:
 	static CSprite2d Sprite[MAX_FONTS];
+	static CSprite2d VnFontSprite;
 	static CFontDetails Details;
 	static CFontRenderState RenderState;
+	static bool HasVnGlyphChars(const wchar *s);
 
 #ifdef BUTTON_ICONS
 	static int32 ButtonsSlot;

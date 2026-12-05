@@ -11,21 +11,24 @@ android {
         applicationId "com.revc.game"
         minSdk 24
         targetSdk 35
-        versionCode 12
-        versionName "1.0.11"
+        versionCode 13
+        versionName "1.0.12"
 
         ndkVersion '27.2.12479018'
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
 
         ndk {
-            abiFilters "armeabi-v7a", "arm64-v8a"
+            abiFilters 'armeabi-v7a'
         }
 
-        // This repo only ever builds the standard (unmodified) edition --
-        // the Long Night edition, its own separate app, lives in
-        // codepdbh/revc-long-night-experimental-port. TouchControlsView.java
-        // is shared source between the two, gated on this flag.
+        externalNativeBuild {
+            cmake {
+                arguments '-DANDROID_ABI=armeabi-v7a', '-DREVC_ANDROID_X32=ON'
+            }
+        }
+
+        buildConfigField "String", "GAME_FOLDER_NAME", "\"reVC\""
         buildConfigField "boolean", "IS_LONG_NIGHT_EDITION", "false"
     }
 

@@ -7,11 +7,29 @@
 #include "FileMgr.h"
 #endif
 #include "Timer.h"
+#include "VietnameseFontAtlas.h"
 
 void
 AsciiToUnicode(const char *src, wchar *dst)
 {
-	while((*dst++ = (unsigned char)*src++) != '\0');
+	const uint8 *s = (const uint8 *)src;
+	while (*s != '\0') {
+		uint8 b0 = s[0];
+		if (b0 < 0x80) {
+			*dst++ = b0;
+			s += 1;
+		} else if ((b0 & 0xE0) == 0xC0 && (s[1] & 0xC0) == 0x80) {
+			*dst++ = (wchar)(((b0 & 0x1F) << 6) | (s[1] & 0x3F));
+			s += 2;
+		} else if ((b0 & 0xF0) == 0xE0 && (s[1] & 0xC0) == 0x80 && (s[2] & 0xC0) == 0x80) {
+			*dst++ = (wchar)(((b0 & 0x0F) << 12) | ((s[1] & 0x3F) << 6) | (s[2] & 0x3F));
+			s += 3;
+		} else {
+			*dst++ = b0;
+			s += 1;
+		}
+	}
+	*dst = '\0';
 }
 
 void
@@ -51,7 +69,64 @@ UnicodeMakeUpperCase(wchar *dst, const wchar *src) //idk what to do with it, see
 CFontDetails CFont::Details;
 bool16 CFont::NewLine;
 CSprite2d CFont::Sprite[MAX_FONTS];
+CSprite2d CFont::VnFontSprite;
 CFontRenderState CFont::RenderState;
+
+static const VnGlyphInfo*
+FindVnGlyph(wchar c)
+{
+	int lo = 0, hi = VN_GLYPH_COUNT - 1;
+	while (lo <= hi) {
+		int mid = (lo + hi) >> 1;
+		wchar cp = g_VnGlyphTable[mid].codepoint;
+		if (cp == c) return &g_VnGlyphTable[mid];
+		if (cp < c) lo = mid + 1;
+		else hi = mid - 1;
+	}
+	return nil;
+}
+
+bool
+CFont::HasVnGlyphChars(const wchar *s)
+{
+	if (!s) return false;
+	for (; *s != '\0'; s++) {
+		if (*s >= 0x0080)
+			return true;
+	}
+	return false;
+}
+
+static void
+CreateVnFontTexture(CSprite2d &sprite)
+{
+	if (sprite.m_pTexture) return;
+	RwRaster *raster = RwRasterCreate(VN_ATLAS_WIDTH, VN_ATLAS_HEIGHT, 0, rwRASTERTYPETEXTURE | rwRASTERFORMAT8888);
+	if (!raster) return;
+	RwUInt8 *locked = RwRasterLock(raster, 0, rwRASTERLOCKWRITE);
+	if (locked) {
+		const int32 stride = raster->stride;
+		uint32 pxIdx = 0;
+		const uint32 totalPx = VN_ATLAS_WIDTH * VN_ATLAS_HEIGHT;
+		for (uint32 i = 0; i + 1 < g_VnAtlasRleSize && pxIdx < totalPx; i += 2) {
+			uint8 count = g_VnAtlasRle[i];
+			uint8 alpha = g_VnAtlasRle[i + 1];
+			uint32 col = 0x00FFFFFFu | ((uint32)alpha << 24);
+			while (count-- > 0 && pxIdx < totalPx) {
+				int32 y = (int32)(pxIdx / VN_ATLAS_WIDTH);
+				int32 x = (int32)(pxIdx % VN_ATLAS_WIDTH);
+				((RwUInt32 *)(locked + y * stride))[x] = col;
+				pxIdx++;
+			}
+		}
+		RwRasterUnlock(raster);
+	}
+	sprite.m_pTexture = RwTextureCreate(raster);
+	if (sprite.m_pTexture) {
+		RwTextureSetFilterMode(sprite.m_pTexture, rwFILTERLINEAR);
+		RwTextureSetAddressing(sprite.m_pTexture, rwTEXTUREADDRESSCLAMP);
+	}
+}
 
 #ifdef MORE_LANGUAGES
 uint8 CFont::LanguageSet = FONT_LANGSET_EFIGS;
@@ -357,6 +432,8 @@ CFont::Initialise(void)
 	SetDropShadowPosition(0);
 	CTxdStore::PopCurrentTxd();
 
+	CreateVnFontTexture(VnFontSprite);
+
 #if !defined(GAMEPAD_MENU) && defined(BUTTON_ICONS)
 	// loaded in CMenuManager with GAMEPAD_MENU defined
 	LoadButtons("MODELS/X360BTNS.TXD");
@@ -463,6 +540,7 @@ CFont::Shutdown(void)
 #endif
 	Sprite[0].Delete();
 	Sprite[1].Delete();
+	VnFontSprite.Delete();
 #ifdef MORE_LANGUAGES
 	if (IsJapanese())
 		Sprite[3].Delete();
@@ -477,6 +555,8 @@ void
 CFont::InitPerFrame(void)
 {
 	RenderState.style = -1;
+	RenderState.bUseVnFont = false;
+	Details.bUseVnFont = false;
 	Details.anonymous_25 = 0;
 	FontRenderStatePointer.pRenderState = (CFontRenderState*)FontRenderStateBuf;
 	SetDropShadowPosition(0);
@@ -522,6 +602,26 @@ CFont::PrintChar(float x, float y, wchar c)
 	if(x <= 0.0f || x > SCREEN_WIDTH ||
 	   y <= 0.0f || y > SCREEN_HEIGHT)	// BUG: game uses SCREENW again
 		return;
+
+	if (RenderState.bUseVnFont && VnFontSprite.m_pTexture) {
+		if (c == '\0' || c == ' ') return;
+		const VnGlyphInfo *g = FindVnGlyph(c);
+		if (!g) g = FindVnGlyph('?');
+		if (!g) return;
+		float col = (float)(g->cellIndex % VN_ATLAS_COLS);
+		float row = (float)(g->cellIndex / VN_ATLAS_COLS);
+		float u0 = (col * VN_ATLAS_CELL + 1.5f) / (float)VN_ATLAS_WIDTH;
+		float u1 = (col * VN_ATLAS_CELL + 30.5f) / (float)VN_ATLAS_WIDTH;
+		float v0 = (row * VN_ATLAS_CELL + 0.0f) / (float)VN_ATLAS_HEIGHT;
+		float v1 = (row * VN_ATLAS_CELL + 29.0f) / (float)VN_ATLAS_HEIGHT;
+		float quadW = 29.0f * 1.25f * RenderState.scaleX;
+		float quadH = (RenderState.bFontHalfTexture ? 34.0f : 40.0f) * RenderState.scaleY * 0.5f;
+		CSprite2d::AddToBuffer(
+			CRect(x, y, x + quadW, y + quadH),
+			RenderState.color,
+			u0, v0, u1, v0, u0, v1, u1, v1);
+		return;
+	}
 
 	bDontPrint = c == '\0';
 	float w = GetCharacterWidth(c) / 32.0f;
@@ -646,9 +746,15 @@ CFont::RenderFontBuffer()
 	bool bBold = false;
 	bool bFlash = false;
 
-	Sprite[RenderState.style].SetRenderState();
 	RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void*)TRUE);
 	RenderState = *(CFontRenderState*)&FontRenderStateBuf[0];
+	bool activeVn = RenderState.bUseVnFont && VnFontSprite.m_pTexture != nil;
+	if (activeVn) {
+		VnFontSprite.SetRenderState();
+		RwRenderStateSet(rwRENDERSTATETEXTUREFILTER, (void*)rwFILTERLINEAR);
+	} else {
+		Sprite[RenderState.style].SetRenderState();
+	}
 	textPosX = RenderState.fTextPosX;
 	textPosY = RenderState.fTextPosY;
 	color = RenderState.color;
@@ -669,6 +775,17 @@ CFont::RenderFontBuffer()
 			textPosX = RenderState.fTextPosX;
 			textPosY = RenderState.fTextPosY;
 			color = RenderState.color;
+			bool wantVn = RenderState.bUseVnFont && VnFontSprite.m_pTexture != nil;
+			if (wantVn != activeVn) {
+				CSprite2d::RenderVertexBuffer();
+				activeVn = wantVn;
+				if (activeVn) {
+					VnFontSprite.SetRenderState();
+					RwRenderStateSet(rwRENDERSTATETEXTUREFILTER, (void*)rwFILTERLINEAR);
+				} else {
+					Sprite[RenderState.style].SetRenderState();
+				}
+			}
 		}
 		if (*pRenderStateBufPointer.pStr == '~') {
 #ifdef BUTTON_ICONS
@@ -692,12 +809,16 @@ CFont::RenderFontBuffer()
 			if (!RenderState.bIsShadow)
 				RenderState.color = color;
 		}
-		wchar c = *pRenderStateBufPointer.pStr;
-		c -= ' ';
-		if (RenderState.bFontHalfTexture) 
-			c = FindNewCharacter(c); 
-		else if (c > 155) 
-			c = '\0'; 
+		wchar rawChar = *pRenderStateBufPointer.pStr;
+		if (rawChar == '\0') continue;
+		wchar c = rawChar;
+		if (!activeVn) {
+			c -= ' ';
+			if (RenderState.bFontHalfTexture)
+				c = FindNewCharacter(c);
+			else if (c > 155)
+				c = '\0';
+		}
 
 		if (RenderState.slant != 0.0f)
 			textPosY = (RenderState.slantRefX - textPosX) * RenderState.slant + RenderState.slantRefY;
@@ -709,10 +830,10 @@ CFont::RenderFontBuffer()
 		}
 #ifdef FIX_BUGS
 		// PS2 uses different chars for some symbols
-		if (!RenderState.bFontHalfTexture && c == 30) c = 61; // wanted star
+		if (!activeVn && !RenderState.bFontHalfTexture && c == 30) c = 61; // wanted star
 #endif
 		textPosX += RenderState.scaleX * GetCharacterWidth(c);
-		if (c == '\0')
+		if ((activeVn && rawChar == ' ') || (!activeVn && c == '\0'))
 			textPosX += RenderState.fExtraSpace;
 	}
 	CSprite2d::RenderVertexBuffer();
@@ -768,9 +889,10 @@ CFont::PrintString(float x, float y, uint32, wchar *start, wchar *end, float spw
 {
 	wchar *s;
 
-	if (RenderState.style != Details.style) {
+	if (RenderState.style != Details.style || RenderState.bUseVnFont != Details.bUseVnFont) {
 		RenderFontBuffer();
 		RenderState.style = Details.style;
+		RenderState.bUseVnFont = Details.bUseVnFont;
 	}
 
 	float dropShadowPosition = Details.dropShadowPosition;
@@ -806,6 +928,7 @@ CFont::PrintString(float x, float y, uint32, wchar *start, wchar *end, float spw
 	pRenderState->slantRefY = Details.slantRefY;
 	pRenderState->bFontHalfTexture = Details.bFontHalfTexture;
 	pRenderState->proportional = Details.proportional;
+	pRenderState->bUseVnFont = Details.bUseVnFont;
 	pRenderState->style = Details.style;
 	pRenderState->bIsShadow = Details.bIsShadow;
 	FontRenderStatePointer.pRenderState++;
@@ -853,6 +976,8 @@ CFont::PrintString(float xstart, float ystart, wchar *s)
 
 	if(*s == '*')
 		return;
+
+	Details.bUseVnFont = HasVnGlyphChars(s);
 
 	Details.anonymous_25++;
 	if(Details.background){
@@ -987,6 +1112,7 @@ CFont::PrintString(float xstart, float ystart, wchar *s)
 int
 CFont::GetNumberLines(float xstart, float ystart, wchar *s)
 {
+	Details.bUseVnFont = HasVnGlyphChars(s);
 	int n;
 	float x, y;
 	wchar *t;
@@ -1088,6 +1214,7 @@ CFont::GetNumberLines(float xstart, float ystart, wchar *s)
 void
 CFont::GetTextRect(CRect *rect, float xstart, float ystart, wchar *s)
 {
+	Details.bUseVnFont = HasVnGlyphChars(s);
 	int numLines;
 	float x, y;
 	int16 maxlength;
@@ -1193,6 +1320,11 @@ CFont::GetTextRect(CRect *rect, float xstart, float ystart, wchar *s)
 float
 CFont::GetCharacterWidth(wchar c)
 {
+	if (RenderState.bUseVnFont && VnFontSprite.m_pTexture) {
+		const VnGlyphInfo *g = FindVnGlyph(c);
+		float adv = g ? (float)g->advance : 14.0f;
+		return RenderState.proportional ? adv : 16.0f;
+	}
 #ifdef MORE_LANGUAGES
 	if (IsJapanese()) {
 		if (!RenderState.proportional)
@@ -1234,6 +1366,12 @@ CFont::GetCharacterWidth(wchar c)
 float
 CFont::GetCharacterSize(wchar c)
 {
+	if (Details.bUseVnFont && VnFontSprite.m_pTexture) {
+		wchar rawChar = (wchar)(c + ' ');
+		const VnGlyphInfo *g = FindVnGlyph(rawChar);
+		float adv = g ? (float)g->advance : 14.0f;
+		return (Details.proportional ? adv : 16.0f) * Details.scaleX;
+	}
 #ifdef MORE_LANGUAGES
 
 	if (IsJapanese())
@@ -1288,6 +1426,9 @@ CFont::GetCharacterSize(wchar c)
 float
 CFont::GetStringWidth(wchar *s, bool spaces)
 {
+	bool prevVn = Details.bUseVnFont;
+	if (HasVnGlyphChars(s))
+		Details.bUseVnFont = true;
 	float w;
 
 	w = 0.0f;
@@ -1371,6 +1512,7 @@ CFont::GetStringWidth(wchar *s, bool spaces)
 			}
 		}
 	}
+	Details.bUseVnFont = prevVn;
 	return w;
 }
 

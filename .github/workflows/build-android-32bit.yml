@@ -1,0 +1,80 @@
+name: Build Android 32-bit APK (Việt Hóa + Mod)
+
+on:
+  push:
+    branches: [ "miami" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-android-32bit:
+    name: Build reVC-VietHoa-Mod-32bit.apk (armeabi-v7a)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          clean: true
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+
+      - name: Set up Android SDK & NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK 27.2.12479018 & CMake 3.22.1
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "cmake;3.22.1" "ndk;27.2.12479018"
+
+      - name: Set up Gradle cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-32bit-${{ runner.os }}-${{ hashFiles('android/launcher/**/*.gradle*', 'android/launcher/**/gradle-wrapper.properties', 'android/launcher/gradle/libs.versions.toml') }}
+          restore-keys: |
+            gradle-32bit-${{ runner.os }}-
+
+      - name: Make gradlew executable
+        working-directory: android/launcher
+        run: chmod +x ./gradlew
+
+      - name: Build 32-bit Release APK
+        working-directory: android/launcher
+        run: ./gradlew assembleRelease --no-daemon --stacktrace --parallel --build-cache
+
+      - name: Package raw APK as reVC-VietHoa-Mod-32bit.apk
+        run: |
+          APK_PATH="android/launcher/app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$APK_PATH" ]; then
+            echo "ERROR: APK not found at $APK_PATH"
+            exit 1
+          fi
+          cp "$APK_PATH" reVC-VietHoa-Mod-32bit.apk
+          ls -lh reVC-VietHoa-Mod-32bit.apk
+
+      - name: Publish raw APK to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-32bit
+          name: "reVC Việt Hóa + Mod (Android 32-bit armeabi-v7a)"
+          body: |
+            Bản APK Android 32-bit (`armeabi-v7a`) độc lập (không nén zip):
+            - Việt hóa 100% giao diện, cài đặt, bản đồ, thống kê & phụ đề cốt truyện
+            - Lồng tiếng Việt tự động qua Android Text-to-Speech (có nút bật/tắt trong Cài đặt Âm thanh)
+            - Menu Mod bí mật (chạm 1 ngón tay 4 lần liên tiếp trong 600ms)
+            - Vòng tròn chọn súng làm chậm thời gian 0.25x kiểu GTA V (nhấn giữ nút vũ khí góc trên bên phải >200ms)
+          files: reVC-VietHoa-Mod-32bit.apk
+          make_latest: true
+          overwrite_files: true

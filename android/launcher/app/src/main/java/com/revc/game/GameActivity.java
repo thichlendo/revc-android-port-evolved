@@ -10,8 +10,11 @@ import android.os.Environment;
 import android.provider.Settings;
 import android.widget.Toast;
 
+import android.view.MotionEvent;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
 
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
@@ -23,6 +26,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.Locale;
 
 /**
  * Actividad principal del juego.
@@ -47,6 +51,16 @@ public class GameActivity extends SDLActivity {
     public static final String GAME_FOLDER_NAME = BuildConfig.GAME_FOLDER_NAME;
 
     private static final int REQUEST_LEGACY_STORAGE_PERMISSION = 1001;
+
+    private static native void nativeSetTtsSpeaking(boolean speaking);
+
+    private TextToSpeech viTts;
+    private volatile boolean ttsReady = false;
+    private TouchControlsView touchControlsView;
+    private ModMenuOverlay modMenuOverlay;
+
+    private final long[] fourTapTimes = new long[4];
+    private int fourTapCount = 0;
 
     public static File getGameDir() {
         return new File(Environment.getExternalStorageDirectory(), GAME_FOLDER_NAME);
@@ -94,8 +108,115 @@ public class GameActivity extends SDLActivity {
         // libreVC.so is already loaded at this point (loadLibraries(), called
         // from within super.onCreate(), just did it), so TouchControlsView's
         // native methods resolve fine without a separate System.loadLibrary.
-        mLayout.addView(new TouchControlsView(this),
+        touchControlsView = new TouchControlsView(this);
+        mLayout.addView(touchControlsView,
                 new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        modMenuOverlay = new ModMenuOverlay(this);
+        mLayout.addView(modMenuOverlay,
+                new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        initVietnameseTts();
+    }
+
+    private void initVietnameseTts() {
+        try {
+            viTts = new TextToSpeech(this, status -> {
+                if (status == TextToSpeech.SUCCESS && viTts != null) {
+                    int res = viTts.setLanguage(new Locale("vi", "VN"));
+                    if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                        res = viTts.setLanguage(new Locale("vi"));
+                    }
+                    ttsReady = (res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED);
+                    viTts.setSpeechRate(1.05f);
+                    viTts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                        @Override
+                        public void onStart(String utteranceId) {
+                            try { nativeSetTtsSpeaking(true); } catch (UnsatisfiedLinkError ignored) {}
+                        }
+                        @Override
+                        public void onDone(String utteranceId) {
+                            try { nativeSetTtsSpeaking(false); } catch (UnsatisfiedLinkError ignored) {}
+                        }
+                        @Override
+                        public void onError(String utteranceId) {
+                            try { nativeSetTtsSpeaking(false); } catch (UnsatisfiedLinkError ignored) {}
+                        }
+                        @Override
+                        public void onStop(String utteranceId, boolean interrupted) {
+                            try { nativeSetTtsSpeaking(false); } catch (UnsatisfiedLinkError ignored) {}
+                        }
+                    });
+                }
+            });
+        } catch (Exception ignored) {
+            ttsReady = false;
+        }
+    }
+
+    public void speakVietnamese(String text) {
+        if (!ttsReady || viTts == null || text == null) return;
+        String clean = text.trim();
+        if (clean.isEmpty()) return;
+        try {
+            viTts.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "revc_sub_" + System.currentTimeMillis());
+        } catch (Exception ignored) {}
+    }
+
+    public void stopVietnameseTts() {
+        try {
+            if (viTts != null) viTts.stop();
+            nativeSetTtsSpeaking(false);
+        } catch (Exception | UnsatisfiedLinkError ignored) {}
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        int action = ev.getActionMasked();
+        if (action == MotionEvent.ACTION_POINTER_DOWN || ev.getPointerCount() > 1) {
+            fourTapCount = 0;
+        } else if (action == MotionEvent.ACTION_DOWN && ev.getPointerCount() == 1) {
+            boolean insidePanel = modMenuOverlay != null && modMenuOverlay.isMenuOpen()
+                    && modMenuOverlay.isInsidePanel(ev.getRawX(), ev.getRawY());
+            if (!insidePanel && modMenuOverlay != null) {
+                long now = ev.getEventTime();
+                if (fourTapCount < 4) {
+                    fourTapTimes[fourTapCount++] = now;
+                } else {
+                    fourTapTimes[0] = fourTapTimes[1];
+                    fourTapTimes[1] = fourTapTimes[2];
+                    fourTapTimes[2] = fourTapTimes[3];
+                    fourTapTimes[3] = now;
+                }
+                if (fourTapCount == 4 && (fourTapTimes[3] - fourTapTimes[0]) <= 600) {
+                    fourTapCount = 0;
+                    if (!modMenuOverlay.isMenuOpen() && touchControlsView != null) {
+                        touchControlsView.releaseAllInputFromExternal();
+                    }
+                    modMenuOverlay.toggle();
+                    return true;
+                }
+            }
+        }
+        return super.dispatchTouchEvent(ev);
+    }
+
+    @Override
+    protected void onPause() {
+        stopVietnameseTts();
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (viTts != null) {
+            try {
+                viTts.stop();
+                viTts.shutdown();
+            } catch (Exception ignored) {}
+            viTts = null;
+        }
+        super.onDestroy();
     }
 
     @Override
@@ -149,8 +270,8 @@ public class GameActivity extends SDLActivity {
 
     private void requestFullStorageAccess() {
         Toast.makeText(this,
-                "Concedé el permiso \"Todos los archivos\" y volvé a abrir reVC.\n"
-                        + "Copiá los archivos del juego en: Almacenamiento interno/" + GAME_FOLDER_NAME,
+                "Vui lòng cấp quyền \"Truy cập tất cả tệp\" rồi mở lại reVC Việt Hóa.\n"
+                        + "Chép dữ liệu game vào: Bộ nhớ trong/" + GAME_FOLDER_NAME,
                 Toast.LENGTH_LONG).show();
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {

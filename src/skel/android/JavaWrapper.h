@@ -21,6 +21,8 @@
 class CJavaWrapper
 {
     jmethodID s_ExitGame;
+    jmethodID s_SpeakVietnamese;
+    jmethodID s_StopVietnameseTts;
 public:
     jobject activity;
 
@@ -28,6 +30,8 @@ public:
     ~CJavaWrapper();
 
     void ExitGame();
+    void SpeakVietnamese(const char* utf8Text);
+    void StopVietnameseTts();
 
     // static methods
     static JNIEnv* GetEnv();

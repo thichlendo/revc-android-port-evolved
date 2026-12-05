@@ -5,6 +5,7 @@
 #include "Clock.h"
 #include "Darkel.h"
 #include "Hud.h"
+#include "ModMenu.h"
 #include "Messages.h"
 #include "Frontend.h"
 #include "Font.h"
@@ -1932,6 +1933,7 @@ void CHud::SetMessage(wchar *message)
 		m_Message[i] = message[i];
 	}
 	m_Message[i] = 0;
+	ModMenu::OnSubtitleDisplayed(m_Message);
 }
 
 void CHud::SetPagerMessage(wchar *message)

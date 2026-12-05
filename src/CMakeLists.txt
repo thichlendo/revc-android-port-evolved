@@ -8,6 +8,10 @@ set(THREADS_PREFER_PTHREAD_FLAG ON)
 option(REVC_LONGNIGHT_POOLS "Bump CPools sizes for large total-conversion mods (e.g. GTA Long Night)" OFF)
 
 file(GLOB_RECURSE ${PROJECT}_SOURCES "*.cpp" "*.h" "*.rc")
+if(ANDROID)
+    list(FILTER ${PROJECT}_SOURCES EXCLUDE REGEX ".*/skel/win/.*")
+    list(FILTER ${PROJECT}_SOURCES EXCLUDE REGEX ".*/skel/glfw/.*")
+endif()
 
 function(header_directories RETURN_LIST)
     file(GLOB_RECURSE ALL_SRCS *.h *.cpp *.c)
@@ -66,7 +70,7 @@ if(LIBRW_PLATFORM_D3D9)
 endif()
 
 if(ANDROID)
-    if(ANDROID_ABI STREQUAL "armeabi-v7a")
+    if(ANDROID_ABI STREQUAL "armeabi-v7a" OR REVC_ANDROID_X32)
         target_compile_definitions(${EXECUTABLE} PRIVATE ANDROID_x32=1)
     else()
         target_compile_definitions(${EXECUTABLE} PRIVATE ANDROID_x32=0)
@@ -208,7 +212,7 @@ else()
     set(${PROJECT}_C_CXX_EXTENSIONS OFF)
 endif()
 
-if(LIBRW_PLATFORM_GL3 AND LIBRW_GL3_GFXLIB STREQUAL "GLFW")
+if(NOT ANDROID AND LIBRW_PLATFORM_GL3 AND LIBRW_GL3_GFXLIB STREQUAL "GLFW")
 	include(CheckSymbolExists)
 
 	set(CMAKE_REQUIRED_LIBRARIES glfw)
